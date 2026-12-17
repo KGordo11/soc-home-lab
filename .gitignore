@@ -1,0 +1,10 @@
+# NEVER commit credentials or secrets
+*cred*
+*secret*
+*.env
+*password*
+*.key
+*.pem
+wazuh-passwords.txt
+# OS cruft
+.DS_Store

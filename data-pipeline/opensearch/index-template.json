@@ -1,0 +1,24 @@
+{
+  "index_patterns": ["soc-alerts-*", "soc-unparsed-*"],
+  "template": {
+    "settings": {
+      "number_of_shards": 1,
+      "number_of_replicas": 0,
+      "index.routing.allocation.require.temp": "hot",
+      "index.mapping.total_fields.limit": 5000
+    },
+    "mappings": {
+      "dynamic_templates": [
+        { "strings": { "match_mapping_type": "string",
+          "mapping": { "type": "keyword", "ignore_above": 1024 } } }
+      ],
+      "properties": {
+        "@timestamp": { "type": "date" },
+        "timestamp": { "type": "date", "format": "strict_date_optional_time||yyyy-MM-dd'T'HH:mm:ss.SSSZ" },
+        "rule": { "properties": { "level": { "type": "integer" }, "description": { "type": "text", "fields": { "keyword": { "type": "keyword" } } } } },
+        "full_log": { "type": "text" },
+        "soc": { "properties": { "ingested": { "type": "date" } } }
+      }
+    }
+  }
+}

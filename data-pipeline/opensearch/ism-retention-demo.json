@@ -1,0 +1,18 @@
+{
+  "policy": {
+    "description": "Demo of the same lifecycle on a minutes timescale",
+    "default_state": "hot",
+    "states": [
+      { "name": "hot", "actions": [],
+        "transitions": [ { "state_name": "warm", "conditions": { "min_index_age": "3m" } } ] },
+      { "name": "warm",
+        "actions": [
+          { "allocation": { "require": { "temp": "warm" }, "wait_for": true } },
+          { "force_merge": { "max_num_segments": 1 } },
+          { "read_only": {} }
+        ],
+        "transitions": [ { "state_name": "delete", "conditions": { "min_index_age": "12m" } } ] },
+      { "name": "delete", "actions": [ { "delete": {} } ], "transitions": [] }
+    ]
+  }
+}

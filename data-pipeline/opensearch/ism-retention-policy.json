@@ -1,0 +1,19 @@
+{
+  "policy": {
+    "description": "SOC alerts: hot for 7 days, then warm (moved to the warm node, merged, read-only), deleted at 30 days",
+    "default_state": "hot",
+    "states": [
+      { "name": "hot", "actions": [],
+        "transitions": [ { "state_name": "warm", "conditions": { "min_index_age": "7d" } } ] },
+      { "name": "warm",
+        "actions": [
+          { "allocation": { "require": { "temp": "warm" }, "wait_for": true } },
+          { "force_merge": { "max_num_segments": 1 } },
+          { "read_only": {} }
+        ],
+        "transitions": [ { "state_name": "delete", "conditions": { "min_index_age": "30d" } } ] },
+      { "name": "delete", "actions": [ { "delete": {} } ], "transitions": [] }
+    ],
+    "ism_template": [ { "index_patterns": ["soc-alerts-*"], "priority": 100 } ]
+  }
+}

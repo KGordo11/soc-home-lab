@@ -1,0 +1,90 @@
+# SOC data pipeline: Wazuh alerts -> Logstash -> OpenSearch (hot/warm) -> Grafana,
+# with Prometheus watching the stack. Runs on the DATA VM (192.168.64.5).
+# Lab-only: OpenSearch security is disabled and every port is on the isolated lab NAT.
+
+x-opensearch: &opensearch
+  image: opensearchproject/opensearch:2.19.9
+  restart: unless-stopped
+  ulimits: { memlock: { soft: -1, hard: -1 }, nofile: { soft: 65536, hard: 65536 } }
+
+services:
+  os-hot:
+    <<: *opensearch
+    container_name: os-hot
+    environment:
+      - cluster.name=soc-data
+      - node.name=os-hot
+      - node.roles=cluster_manager,data,ingest
+      - node.attr.temp=hot
+      - discovery.seed_hosts=os-hot,os-warm
+      - cluster.initial_cluster_manager_nodes=os-hot
+      - bootstrap.memory_lock=true
+      - plugins.index_state_management.job_interval=1
+      - DISABLE_SECURITY_PLUGIN=true
+      - DISABLE_INSTALL_DEMO_CONFIG=true
+      - OPENSEARCH_JAVA_OPTS=-Xms${HOT_HEAP:-2g} -Xmx${HOT_HEAP:-2g}
+    volumes: [hot-data:/usr/share/opensearch/data]
+    ports: ["127.0.0.1:9200:9200"]   # local only; other containers use the compose network
+
+  os-warm:
+    <<: *opensearch
+    container_name: os-warm
+    environment:
+      - cluster.name=soc-data
+      - node.name=os-warm
+      - node.roles=data
+      - node.attr.temp=warm
+      - discovery.seed_hosts=os-hot,os-warm
+      - bootstrap.memory_lock=true
+      - DISABLE_SECURITY_PLUGIN=true
+      - DISABLE_INSTALL_DEMO_CONFIG=true
+      - OPENSEARCH_JAVA_OPTS=-Xms${WARM_HEAP:-1g} -Xmx${WARM_HEAP:-1g}
+    volumes: [warm-data:/usr/share/opensearch/data]
+
+  logstash:
+    image: opensearchproject/logstash-oss-with-opensearch-output-plugin:8.9.0
+    container_name: logstash
+    restart: unless-stopped
+    depends_on: [os-hot]
+    environment:
+      - LS_JAVA_OPTS=-Xms512m -Xmx512m
+    volumes: ["./logstash/pipeline:/usr/share/logstash/pipeline:ro"]
+    ports: ["5514:5514/udp", "127.0.0.1:9600:9600"]   # 5514 is firewalled to the SIEM (see README)
+
+  grafana:
+    image: grafana/grafana-oss:13.0.2
+    container_name: grafana
+    restart: unless-stopped
+    environment:
+      - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_ADMIN_PASSWORD:?set in .env}
+      - GF_INSTALL_PLUGINS=grafana-opensearch-datasource
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+    ports: ["3000:3000"]
+
+  prometheus:
+    image: prom/prometheus:v3.17.0
+    container_name: prometheus
+    restart: unless-stopped
+    command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.retention.time=15d"]
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prom-data:/prometheus
+    ports: ["127.0.0.1:9090:9090"]
+
+  opensearch-exporter:
+    image: quay.io/prometheuscommunity/elasticsearch-exporter:v1.11.0
+    container_name: opensearch-exporter
+    restart: unless-stopped
+    command: ["--es.uri=http://os-hot:9200", "--es.all", "--es.indices"]
+
+  node-exporter:
+    image: prom/node-exporter:v1.13.1
+    container_name: node-exporter
+    restart: unless-stopped
+    pid: host
+    command: ["--path.rootfs=/host"]
+    volumes: ["/:/host:ro,rslave"]
+
+volumes: { hot-data: {}, warm-data: {}, grafana-data: {}, prom-data: {} }

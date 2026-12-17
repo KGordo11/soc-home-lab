@@ -1,0 +1,63 @@
+<!-- Install on the SIEM at /var/ossec/etc/rules/local_rules.xml, then:
+     sudo systemctl restart wazuh-manager
+     Custom rule IDs must be >= 100000. -->
+<group name="local,custom_lab,">
+  <!-- Built-in rule 92653 already tags RDP (logon type 10) logons, but only at level 3.
+       Chaining off 92653 (not the generic 60106 logon rule) is required: 92653 matches
+       first, so a sibling rule under 60106 never fires. This raises any interactive RDP
+       session in the lab to level 10, because RDP should never be routine here. -->
+  <rule id="100100" level="10">
+    <if_sid>92653</if_sid>
+    <field name="win.eventdata.logonType">^10$</field>
+    <description>Lab: Successful RDP interactive logon by $(win.eventdata.targetUserName) from $(win.eventdata.ipAddress)</description>
+    <mitre><id>T1021.001</id></mitre>
+  </rule>
+  <!-- Gap found in detection #8: the download cradle's Sysmon Event 1 was swallowed by
+       built-in rule 92028 ("Powershell executed script", level 0) because the payload URL
+       ended in .ps1, so no alert was raised. Chaining off 92027/92028 as well as the Sysmon
+       Event 1 base rule (61603) lets this rule fire whichever of them matches first. It flags
+       PowerShell command lines that both download and execute code in memory. -->
+  <rule id="100110" level="12">
+    <if_sid>61603, 92027, 92028</if_sid>
+    <field name="win.eventdata.image" type="pcre2">(?i)\\(powershell|pwsh)\.exe$</field>
+    <field name="win.eventdata.commandLine" type="pcre2">(?i)^(?=.*\b(iex|invoke-expression)\b)(?=.*(downloadstring|downloadfile|downloaddata|invoke-webrequest|\biwr\b|net\.webclient)).*</field>
+    <description>Lab: PowerShell download cradle (download + in-memory execution): $(win.eventdata.commandLine)</description>
+    <mitre>
+      <id>T1059.001</id>
+      <id>T1105</id>
+    </mitre>
+  </rule>
+  <!-- Gap found in detection #9: every scheduled-task creation (4698) is level 4, malicious or
+       not. This escalates tasks whose action is a script interpreter AND that either run as
+       SYSTEM or hide/encode their command line, which is the shape of task-based persistence.
+       taskContent is the task's XML, HTML-escaped by Windows (&lt; &gt;). -->
+  <rule id="100120" level="12">
+    <if_sid>60228</if_sid>
+    <field name="win.eventdata.taskContent" type="pcre2">(?is)^(?=.*Command&gt;\s*(powershell|pwsh|cmd|wscript|cscript|mshta|rundll32|regsvr32)(\.exe)?\s*&lt;)(?=.*(UserId&gt;S-1-5-18&lt;|-w(indowstyle)?\s+hidden|\s-e(nc|ncodedcommand)?\s|\biex\b|downloadstring)).*</field>
+    <description>Lab: Suspicious scheduled task $(win.eventdata.taskName): script interpreter running as SYSTEM or hidden</description>
+    <mitre>
+      <id>T1053.005</id>
+    </mitre>
+  </rule>
+  <!-- Gap found in detection #10: clearing the Security log (1102) is only level 5 (63103),
+       and the wevtutil process that did it raised no alert at all. Log clearing is rarely
+       legitimate on a workstation and usually means an intruder is covering tracks. -->
+  <rule id="100130" level="12">
+    <if_sid>63103</if_sid>
+    <description>Lab: Windows Security log cleared by $(win.logFileCleared.subjectUserName) (possible anti-forensics)</description>
+    <mitre>
+      <id>T1070.001</id>
+    </mitre>
+  </rule>
+  <!-- Catches clearing of ANY event log (System, Sysmon, PowerShell), not just Security,
+       which is the only one that writes 1102. -->
+  <rule id="100131" level="12">
+    <if_sid>61603</if_sid>
+    <field name="win.eventdata.image" type="pcre2">(?i)\\wevtutil\.exe$</field>
+    <field name="win.eventdata.commandLine" type="pcre2">(?i)\s(cl|clear-log)\s</field>
+    <description>Lab: Event log cleared with wevtutil: $(win.eventdata.commandLine)</description>
+    <mitre>
+      <id>T1070.001</id>
+    </mitre>
+  </rule>
+</group>
